@@ -1,3 +1,11 @@
+# pathlib模块提供了面向对象的文件系统路径操作方法，Path类表示文件系统中的路径，可以方便地进行路径拼接、文件读写等操作
+# uuid模块提供了生成唯一标识符的功能，uuid4()函数可以生成一个随机的UUID，用于标识摄像头的唯一性
+# io模块提供了处理文件和流的功能，可以用于读取和写入文件内容
+from pathlib import Path
+from uuid import uuid4
+import io
+from PIL import Image, UnidentifiedImageError
+from fastapi import UploadFile, File
 from fastapi import FastAPI, HTTPException
 # 导入BaseModel和Field类，用于定义请求体的模型，规定输入数据的格式和约束条件
 from pydantic import BaseModel, Field
@@ -11,6 +19,10 @@ class CameraCreate(BaseModel):
     camera_id: str = Field(min_length=1)
     status: Literal["active", "inactive"]
 app = FastAPI()
+# 创建一个名为UPLOAD_DIR的Path对象，表示上传文件的目录路径，若目录不存在则会自动创建
+# mkdir()方法用于创建目录，parents=True表示如果父目录不存在则一并创建，exist_ok=True表示如果目录已存在则不报错
+UPLOAD_DIR = Path("uploads")
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 cameras = [
     {"camera_id": "1", "status": "active"},
     {"camera_id": "2", "status": "inactive"},
@@ -41,5 +53,44 @@ def get_cameras(status: str | None = None):
 def add_camera(camera: CameraCreate):
     if camera.camera_id in [c["camera_id"] for c in cameras]:
         raise HTTPException(status_code=400, detail="Camera already exists")
-    cameras.append(camera)
+    cameras.append(camera.model_dump())
     return {"message": "Camera added successfully"}
+
+@ app.post("/api/v1/images/upload",status_code=201)
+async def upload_image(file: UploadFile = File(...)):
+    # 检查文件扩展名
+    allowed_extensions = [".jpg", ".jpeg", ".png"]
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in allowed_extensions:
+        raise HTTPException(
+            status_code=400,
+            detail=f"仅允许上传以下格式的图片文件: {', '.join(allowed_extensions)}"
+        )
+    # 读取文件内容
+    content = await file.read()
+    # 检查文件大小，限制为10MB
+    max_size = 10 * 1024 * 1024  # 10MB
+    if len(content) > max_size:
+        raise HTTPException(
+            status_code=400,
+            detail="文件大小超过限制，最大允许10MB"
+        )
+    # 生成唯一的文件名
+    filename = f"{uuid4().hex}{suffix}"
+    file_path = UPLOAD_DIR / filename
+    try:
+        with Image.open(io.BytesIO(content)) as image:
+            image.verify()  # 验证图片是否有效
+            file_path.write_bytes(content)  # 保存文件
+    except (UnidentifiedImageError, OSError):
+        raise HTTPException(
+            status_code=400,
+            detail="上传的文件不是有效的图片"
+        )
+    finally:
+        await file.close()
+    return{
+        "filename": filename,
+        "size": len(content),
+        "message": "图片上传成功"
+    }

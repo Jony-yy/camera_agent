@@ -1,6 +1,7 @@
 # pathlib模块提供了面向对象的文件系统路径操作方法，Path类表示文件系统中的路径，可以方便地进行路径拼接、文件读写等操作
 # uuid模块提供了生成唯一标识符的功能，uuid4()函数可以生成一个随机的UUID，用于标识摄像头的唯一性
 # io模块提供了处理文件和流的功能，可以用于读取和写入文件内容
+from app.vision import analyze_image
 from pathlib import Path
 from uuid import uuid4
 import io
@@ -94,3 +95,14 @@ async def upload_image(file: UploadFile = File(...)):
         "size": len(content),
         "message": "图片上传成功"
     }
+
+@app.post("/api/v1/images/{filename}/analyze")
+def analyze_uploaded_image(filename: str):
+    file_path = UPLOAD_DIR / filename
+    if not file_path.is_file() or file_path.name != filename:
+        raise HTTPException(status_code=404, detail="图片文件不存在")
+    try:
+        result = analyze_image(str(file_path))
+        return {"filename": filename, "analysis_result": result, "message": "图片分析成功"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"图片分析失败: {str(e)}")
